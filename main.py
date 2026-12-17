@@ -7,20 +7,36 @@ class Budget(Exception):
     pass
 
 
+# Board geometry depends only on n, and a test holds many puzzles of
+# the same few sizes, so build it once per size instead of per puzzle
+# (measured about a tenth of the practice set's solve time).
+_GEOM = {}
+
+
+def geometry(n):
+    got = _GEOM.get(n)
+    if got is None:
+        m = n * n
+        peers = []
+        row_of = [0] * m
+        col_of = [0] * m
+        for i in range(m):
+            r, c = divmod(i, n)
+            row_of[i] = r
+            col_of[i] = c
+            peers.append(tuple([r * n + cc for cc in range(n) if cc != c] +
+                               [rr * n + c for rr in range(n) if rr != r]))
+        units = [tuple(r * n + c for c in range(n)) for r in range(n)] + \
+                [tuple(r * n + c for r in range(n)) for c in range(n)]
+        got = (peers, row_of, col_of, units)
+        _GEOM[n] = got
+    return got
+
+
 def solve_one(n, givens, ineq):
     m = n * n
     full = (1 << n) - 1
-    peers = []
-    row_of = [0] * m
-    col_of = [0] * m
-    for i in range(m):
-        r, c = divmod(i, n)
-        row_of[i] = r
-        col_of[i] = c
-        peers.append(tuple([r * n + cc for cc in range(n) if cc != c] +
-                           [rr * n + c for rr in range(n) if rr != r]))
-    units = [tuple(r * n + c for c in range(n)) for r in range(n)] + \
-            [tuple(r * n + c for r in range(n)) for c in range(n)]
+    peers, row_of, col_of, units = geometry(n)
     less = [[] for _ in range(m)]
     greater = [[] for _ in range(m)]
     for a, b in ineq:
@@ -163,13 +179,17 @@ def solve_one(n, givens, ineq):
         if not propagate(dom, seed):
             return None
         best = -1
-        bestkey = None
+        bestnum = 0
+        bestden = 1
         for i in range(m):
             d = dom[i]
             if d & (d - 1):
-                key = d.bit_count() / (degree[i] + 2)
-                if bestkey is None or key < bestkey:
-                    bestkey = key
+                # minimise bit_count / (degree + 2) without floats
+                num = d.bit_count()
+                den = degree[i] + 2
+                if best < 0 or num * bestden < bestnum * den:
+                    bestnum = num
+                    bestden = den
                     best = i
         if best < 0:
             return dom
@@ -217,6 +237,30 @@ def solve_one(n, givens, ineq):
     return [d.bit_length() for d in sol]
 
 
+class _ScanCtx:
+    object_hook = None
+    object_pairs_hook = None
+    parse_float = float
+    parse_int = int
+    parse_constant = float
+    strict = True
+    memo = {}
+
+
+def parse_ints(data):
+    # The brief's format is plain integers separated by one space or
+    # LF, so turning separators into commas lets the C JSON scanner
+    # read the whole input as one array, faster than map(int, split()).
+    # Anything else falls back to the plain split parse.
+    try:
+        from _json import make_scanner
+        scan = make_scanner(_ScanCtx())
+        text = data.strip().translate(bytes.maketrans(b" \n", b",,"))
+        return scan("[" + text.decode() + "]", 0)[0]
+    except Exception:
+        return list(map(int, data.split()))
+
+
 def main():
     indir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
     outdir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
@@ -231,7 +275,7 @@ def main():
             data = f.read()
     else:
         data = sys.stdin.buffer.read()
-    nums = list(map(int, data.split()))
+    nums = parse_ints(data)
     pos = 1
     out = []
     for _ in range(nums[0]):
